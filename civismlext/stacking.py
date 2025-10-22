@@ -679,7 +679,6 @@ class StackedRegressor(BaseStackedModel):
         """Validates that the names and methods of the estimators match
         expectations. Overrides `validate_estimators` in `BaseStackedModel`.
         """
-        names, estimators = zip(*self.estimator_list)
 
         if len(self.estimator_list) < 2:
             raise RuntimeError("You must have two or more estimators to fit a "
