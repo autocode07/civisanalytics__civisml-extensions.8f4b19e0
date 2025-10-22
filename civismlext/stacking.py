@@ -61,7 +61,7 @@ def _classifier_fit_predict(est, Xtrn, ytrn, Xtst, **fit_params):
 
 
 @six.add_metaclass(ABCMeta)
-class BaseStackedModel(BaseEstimator):
+class BaseStackedModel():
     """Abstract base class for StackedClassifier and StackedRegressor. It is
     loosely based on sklearn.pipeline.Pipeline.
     """
