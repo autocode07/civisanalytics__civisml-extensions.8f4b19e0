@@ -65,69 +65,70 @@ class BaseStackedModel(BaseEstimator):
     """Abstract base class for StackedClassifier and StackedRegressor. It is
     loosely based on sklearn.pipeline.Pipeline.
     """
-    def __init__(self,
-                 estimator_list,
-                 cv=3,
-                 n_jobs=1,
-                 pre_dispatch='2*n_jobs',
-                 verbose=0):
-        self.estimator_list = tosequence(estimator_list)
-        self.cv = cv
-        self.n_jobs = n_jobs
-        self.pre_dispatch = pre_dispatch
-        self.verbose = verbose
 
-    def get_params(self, deep=True):
-        """Get parameters for this estimator.
+    @abstractmethod
+    def _est_predict(self, est, X):
+        """This function ensures that the relevant prediction function is
+        consistently called for a given base estimator.
+        """
+        pass
+
+    @property
+    def named_base_estimators(self):
+        return dict(self.estimator_list[:-1])
+
+    @abstractmethod
+    def _get_fit_predict_function(self):
+        """return the function to be used for the fit and out-of-sample
+        predictions"""
+        pass
+
+    @abstractmethod
+    def _check_cv(self, y):
+        pass
+
+    def _base_est_fit(self, X, y, **fit_params):
+        """Fit the base estimators on X and y.
+        """
+        fit_params_ests = self._extract_fit_params(**fit_params)
+
+        _jobs = []
+        for name, est in self.estimator_list[:-1]:
+            _jobs.append(delayed(_fit_est)(
+                clone(est), X, y, **fit_params_ests[name]))
+
+        _out = Parallel(
+            n_jobs=self.n_jobs,
+            verbose=self.verbose,
+            pre_dispatch=self.pre_dispatch)(_jobs)
+
+        for name, _ in self.estimator_list[:-1]:
+            self._replace_est('estimator_list', name, _out.pop(0))
+
+    @if_delegate_has_method(delegate='meta_estimator')
+    def score(self, X, y, **params):
+        """Run predictions through base estimators, then score with the
+        meta-estimator on the output of the base estimators.
 
         Parameters
         ----------
-        deep: boolean, optional (default: True)
-            If True, will return the parameters for this estimator and
-            contained subobjects that are estimators.
+        X : np.ndarray, list of numbers
+            Data to predict on.
+
+        y : np.ndarray, list of numbers
+            Targets for scoring. Must fulfill label requirements for
+            meta-estimator.
+
+        params: dict of {string, object}
+            Parameters passed to the ``score`` method of the meta-estimator.
 
         Returns
         -------
-        out : mapping of string to any
-            Parameter names mapped to their values.
+        y_score : array-like, shape = [n_samples, n_classes]
         """
-        # If not deep, just get the params of the BaseStackedModel object
-        out = super(BaseStackedModel, self).get_params(deep=False)
-        if not deep:
-            return out
-        # If deep, extract parameters from estimators too
-        est_list = getattr(self, 'estimator_list')
-        # If est_list is an empty list, don't do anything else
-        if len(est_list) > 0:
-            out.update(self.named_base_estimators.copy())
-            out.update({self.meta_estimator_name: self.meta_estimator}.copy())
-            for name, estimator in est_list:
-                for key, value in estimator.get_params(deep=True).items():
-                    out['%s__%s' % (name, key)] = value
-        return out
+        Xmeta = self._base_est_predict(X)
 
-    def set_params(self, **params):
-        """Set the parameters of this estimator.
-
-        Valid parameter keys can be listed with ``get_params()``.
-
-        Returns
-        -------
-        self
-        """
-        # Ensure strict ordering of parameter setting:
-        # 1. All estimators
-        if 'estimator_list' in params:
-            setattr(self, 'estimator_list', params.pop('estimator_list'))
-        # 2. Estimator replacement
-        est_names, _ = zip(*getattr(self, 'estimator_list'))
-        for name in list(params.keys()):
-            if '__' not in name and name in est_names:
-                self._replace_est('estimator_list', name, params.pop(name))
-        # 3. Estimator parameters and other initilisation arguments
-        super(BaseStackedModel, self).set_params(**params)
-
-        return self
+        return self.meta_estimator.score(Xmeta, y, **params)
 
     def fit(self, X, y, **fit_params):
         """Fit the model
@@ -166,6 +167,27 @@ class BaseStackedModel(BaseEstimator):
 
         return self
 
+    def _extract_fit_params(self, **fit_params):
+        """Extract fit parameters for each estimator and store in nested dict
+        """
+        fit_params_ests = dict((name, {}) for name, est in self.estimator_list)
+        for pname, pval in fit_params.items():
+            est, param = pname.split('__', 1)
+            fit_params_ests[est][param] = pval
+
+        return fit_params_ests
+    def __init__(self,
+                 estimator_list,
+                 cv=3,
+                 n_jobs=1,
+                 pre_dispatch='2*n_jobs',
+                 verbose=0):
+        self.estimator_list = tosequence(estimator_list)
+        self.cv = cv
+        self.n_jobs = n_jobs
+        self.pre_dispatch = pre_dispatch
+        self.verbose = verbose
+
     # _replace_est copied nearly verbatim from sklearn.pipeline._BasePipeline
     # v0.18.1 "_replace_step" method.
     def _replace_est(self, ests_attr, name, new_val):
@@ -177,56 +199,84 @@ class BaseStackedModel(BaseEstimator):
                 break
         setattr(self, ests_attr, new_ests)
 
-    # _validate_names copied nearly verbatim from
-    # sklearn.pipeline._BasePipeline v0.18.1
-    def _validate_names(self, names):
-        if len(set(names)) != len(names):
-            raise ValueError('Names provided are not unique: '
-                             '{0!r}'.format(list(names)))
-        invalid_names = set(names).intersection(self.get_params(deep=False))
-        if invalid_names:
-            raise ValueError('Estimator names conflict with constructor '
-                             'arguments: {0!r}'.format(sorted(invalid_names)))
-        invalid_names = [name for name in names if '__' in name]
-        if invalid_names:
-            raise ValueError('Estimator names must not contain __: got '
-                             '{0!r}'.format(invalid_names))
+    def set_params(self, **params):
+        """Set the parameters of this estimator.
 
-    @abstractmethod
-    def _validate_estimators(self):
-        pass
+        Valid parameter keys can be listed with ``get_params()``.
 
-    def _extract_fit_params(self, **fit_params):
-        """Extract fit parameters for each estimator and store in nested dict
+        Returns
+        -------
+        self
         """
-        fit_params_ests = dict((name, {}) for name, est in self.estimator_list)
-        for pname, pval in fit_params.items():
-            est, param = pname.split('__', 1)
-            fit_params_ests[est][param] = pval
+        # Ensure strict ordering of parameter setting:
+        # 1. All estimators
+        if 'estimator_list' in params:
+            setattr(self, 'estimator_list', params.pop('estimator_list'))
+        # 2. Estimator replacement
+        est_names, _ = zip(*getattr(self, 'estimator_list'))
+        for name in list(params.keys()):
+            if '__' not in name and name in est_names:
+                self._replace_est('estimator_list', name, params.pop(name))
+        # 3. Estimator parameters and other initilisation arguments
+        super(BaseStackedModel, self).set_params(**params)
 
-        return fit_params_ests
+        return self
 
-    def _base_est_fit(self, X, y, **fit_params):
-        """Fit the base estimators on X and y.
+    def _base_est_predict(self, X):
+        """Return base estimator predictions on X as meta-features.
         """
-        fit_params_ests = self._extract_fit_params(**fit_params)
-
-        _jobs = []
+        Xmeta = np.empty((X.shape[0], 0))
         for name, est in self.estimator_list[:-1]:
-            _jobs.append(delayed(_fit_est)(
-                clone(est), X, y, **fit_params_ests[name]))
+            Xmeta = np.hstack((Xmeta, self._est_predict(est, X)))
 
-        _out = Parallel(
-            n_jobs=self.n_jobs,
-            verbose=self.verbose,
-            pre_dispatch=self.pre_dispatch)(_jobs)
+        return Xmeta
 
-        for name, _ in self.estimator_list[:-1]:
-            self._replace_est('estimator_list', name, _out.pop(0))
+    def get_params(self, deep=True):
+        """Get parameters for this estimator.
 
-    @abstractmethod
-    def _check_cv(self, y):
-        pass
+        Parameters
+        ----------
+        deep: boolean, optional (default: True)
+            If True, will return the parameters for this estimator and
+            contained subobjects that are estimators.
+
+        Returns
+        -------
+        out : mapping of string to any
+            Parameter names mapped to their values.
+        """
+        # If not deep, just get the params of the BaseStackedModel object
+        out = super(BaseStackedModel, self).get_params(deep=False)
+        if not deep:
+            return out
+        # If deep, extract parameters from estimators too
+        est_list = getattr(self, 'estimator_list')
+        # If est_list is an empty list, don't do anything else
+        if len(est_list) > 0:
+            out.update(self.named_base_estimators.copy())
+            out.update({self.meta_estimator_name: self.meta_estimator}.copy())
+            for name, estimator in est_list:
+                for key, value in estimator.get_params(deep=True).items():
+                    out['%s__%s' % (name, key)] = value
+        return out
+
+    @if_delegate_has_method(delegate='meta_estimator')
+    def predict(self, X):
+        """Run predictions through base estimators, then predict with the
+        meta-estimator on the output of the base estimators.
+
+        Parameters
+        ----------
+        X : np.ndarray, list of numbers
+            Data to predict on.
+
+        Returns
+        -------
+        y_pred : array-like
+        """
+        Xmeta = self._base_est_predict(X)
+
+        return self.meta_estimator.predict(Xmeta)
 
     def _base_est_fit_predict(self, X, y, **fit_params):
         """Fit the base estimators on CV training folds, and return their
@@ -291,75 +341,6 @@ class BaseStackedModel(BaseEstimator):
 
         return Xmeta, ymeta, fit_params_ests[self.meta_estimator_name]
 
-    def _base_est_predict(self, X):
-        """Return base estimator predictions on X as meta-features.
-        """
-        Xmeta = np.empty((X.shape[0], 0))
-        for name, est in self.estimator_list[:-1]:
-            Xmeta = np.hstack((Xmeta, self._est_predict(est, X)))
-
-        return Xmeta
-
-    @abstractmethod
-    def _est_predict(self, est, X):
-        """This function ensures that the relevant prediction function is
-        consistently called for a given base estimator.
-        """
-        pass
-
-    @abstractmethod
-    def _get_fit_predict_function(self):
-        """return the function to be used for the fit and out-of-sample
-        predictions"""
-        pass
-
-    @if_delegate_has_method(delegate='meta_estimator')
-    def predict(self, X):
-        """Run predictions through base estimators, then predict with the
-        meta-estimator on the output of the base estimators.
-
-        Parameters
-        ----------
-        X : np.ndarray, list of numbers
-            Data to predict on.
-
-        Returns
-        -------
-        y_pred : array-like
-        """
-        Xmeta = self._base_est_predict(X)
-
-        return self.meta_estimator.predict(Xmeta)
-
-    @if_delegate_has_method(delegate='meta_estimator')
-    def score(self, X, y, **params):
-        """Run predictions through base estimators, then score with the
-        meta-estimator on the output of the base estimators.
-
-        Parameters
-        ----------
-        X : np.ndarray, list of numbers
-            Data to predict on.
-
-        y : np.ndarray, list of numbers
-            Targets for scoring. Must fulfill label requirements for
-            meta-estimator.
-
-        params: dict of {string, object}
-            Parameters passed to the ``score`` method of the meta-estimator.
-
-        Returns
-        -------
-        y_score : array-like, shape = [n_samples, n_classes]
-        """
-        Xmeta = self._base_est_predict(X)
-
-        return self.meta_estimator.score(Xmeta, y, **params)
-
-    @property
-    def named_base_estimators(self):
-        return dict(self.estimator_list[:-1])
-
     @property
     def meta_estimator(self):
         return self.estimator_list[-1][-1]
@@ -367,6 +348,25 @@ class BaseStackedModel(BaseEstimator):
     @property
     def meta_estimator_name(self):
         return self.estimator_list[-1][0]
+
+    # _validate_names copied nearly verbatim from
+    # sklearn.pipeline._BasePipeline v0.18.1
+    def _validate_names(self, names):
+        if len(set(names)) != len(names):
+            raise ValueError('Names provided are not unique: '
+                             '{0!r}'.format(list(names)))
+        invalid_names = set(names).intersection(self.get_params(deep=False))
+        if invalid_names:
+            raise ValueError('Estimator names conflict with constructor '
+                             'arguments: {0!r}'.format(sorted(invalid_names)))
+        invalid_names = [name for name in names if '__' in name]
+        if invalid_names:
+            raise ValueError('Estimator names must not contain __: got '
+                             '{0!r}'.format(invalid_names))
+
+    @abstractmethod
+    def _validate_estimators(self):
+        pass
 
 
 class StackedClassifier(BaseStackedModel):
