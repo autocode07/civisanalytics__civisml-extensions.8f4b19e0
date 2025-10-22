@@ -226,7 +226,8 @@ class BaseStackedModel(BaseEstimator):
 
     @abstractmethod
     def _check_cv(self, y):
-        pass
+        """TODO: Implement this function"""
+        return check_cv(self.cv, y=y)
 
     def _base_est_fit_predict(self, X, y, **fit_params):
         """Fit the base estimators on CV training folds, and return their
