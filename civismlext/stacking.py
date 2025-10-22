@@ -707,7 +707,7 @@ class StackedRegressor(BaseStackedModel):
         """This function ensures that the relevant prediction function is
         consistently called for a given base estimator.
         """
-        return _regressor_predict(est, X)
+        raise NotImplementedError("Subclasses must implement _est_predict method")
 
     def _get_fit_predict_function(self):
         """return the function to be used for the fit and out-of-sample
