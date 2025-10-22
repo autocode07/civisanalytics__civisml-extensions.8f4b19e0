@@ -690,8 +690,8 @@ class StackedRegressor(BaseStackedModel):
 
         # validate meta-estimator
         if not hasattr(self.meta_estimator, "fit"):
-            raise TypeError("Meta-estimator '%s' does not have fit method." %
-                            self.meta_estimator_name)
+            raise TypeError(self.meta_estimator_name %
+                            "Meta-estimator '%s' does not have fit method.")
         # validate base estimators
         for name, est in self.estimator_list[:-1]:
             if not hasattr(est, "fit"):
