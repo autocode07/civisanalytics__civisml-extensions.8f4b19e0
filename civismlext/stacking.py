@@ -30,8 +30,9 @@ def _regressor_predict(est, X):
 
 def _regressor_fit_predict(est, Xtrn, ytrn, Xtst, **fit_params):
     """function for doing fit and predict for regressors"""
+    """TODO: Implement this function"""
     est.fit(Xtrn, ytrn, **fit_params)
-    return _regressor_predict(est, Xtst)
+    return est.predict(Xtst)
 
 
 def _classifier_predict(est, X):
