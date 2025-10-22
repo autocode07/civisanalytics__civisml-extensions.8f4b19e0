@@ -212,9 +212,6 @@ class BaseStackedModel(BaseEstimator):
         fit_params_ests = self._extract_fit_params(**fit_params)
 
         _jobs = []
-        for name, est in self.estimator_list[:-1]:
-            _jobs.append(delayed(_fit_est)(
-                clone(est), X, y, **fit_params_ests[name]))
 
         _out = Parallel(
             n_jobs=self.n_jobs,
