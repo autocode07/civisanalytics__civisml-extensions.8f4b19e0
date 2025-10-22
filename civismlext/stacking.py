@@ -192,10 +192,6 @@ class BaseStackedModel(BaseEstimator):
             raise ValueError('Estimator names must not contain __: got '
                              '{0!r}'.format(invalid_names))
 
-    @abstractmethod
-    def _validate_estimators(self):
-        pass
-
     def _extract_fit_params(self, **fit_params):
         """Extract fit parameters for each estimator and store in nested dict
         """
@@ -330,31 +326,6 @@ class BaseStackedModel(BaseEstimator):
         Xmeta = self._base_est_predict(X)
 
         return self.meta_estimator.predict(Xmeta)
-
-    @if_delegate_has_method(delegate='meta_estimator')
-    def score(self, X, y, **params):
-        """Run predictions through base estimators, then score with the
-        meta-estimator on the output of the base estimators.
-
-        Parameters
-        ----------
-        X : np.ndarray, list of numbers
-            Data to predict on.
-
-        y : np.ndarray, list of numbers
-            Targets for scoring. Must fulfill label requirements for
-            meta-estimator.
-
-        params: dict of {string, object}
-            Parameters passed to the ``score`` method of the meta-estimator.
-
-        Returns
-        -------
-        y_score : array-like, shape = [n_samples, n_classes]
-        """
-        Xmeta = self._base_est_predict(X)
-
-        return self.meta_estimator.score(Xmeta, y, **params)
 
     @property
     def named_base_estimators(self):
