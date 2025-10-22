@@ -25,7 +25,13 @@ def _reshape_2d_long(arr):
 
 def _regressor_predict(est, X):
     """standardized predictions for regression"""
-    return _reshape_2d_long(est.predict(X))
+    if hasattr(est, "predict"):
+        ypred = est.predict(X)
+    else:
+        raise RuntimeError("Estimator without a `predict` method supplied to a"
+                           " StackedRegressor.")
+    
+    return _reshape_2d_long(ypred)
 
 
 def _regressor_fit_predict(est, Xtrn, ytrn, Xtst, **fit_params):
